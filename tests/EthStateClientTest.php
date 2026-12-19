@@ -69,6 +69,13 @@ final class EthStateClientTest extends TestCase
         self::assertSame([self::HASH, self::BLOCK, 16, self::ADDRESS, null, '42006'], [$receipt->hash, $receipt->blockHash, $receipt->blockNumber, $receipt->from, $receipt->to, $receipt->fee]);
     }
 
+    public function testATransactionWithoutBlobsNeedsNoBlobPrice(): void
+    {
+        $receipt = $this->client(new StubHttpClient($this->answer($this->receipt(['blobGasUsed' => '0x0']))))->minedReceipt(self::HASH);
+
+        self::assertSame('42000', $receipt?->fee);
+    }
+
     public function testTellsARevertedTransactionFromAnUnknownOne(): void
     {
         self::assertFalse($this->client(new StubHttpClient($this->answer($this->receipt(['status' => '0x0']))))->minedReceipt(self::HASH)?->succeeded);
@@ -94,6 +101,7 @@ final class EthStateClientTest extends TestCase
         yield 'no status' => [['status' => null]];
         yield 'another transaction' => [['transactionHash' => self::BLOCK]];
         yield 'no block' => [['blockHash' => null]];
+        yield 'blobs without their price' => [['blobGasUsed' => '0x2']];
         yield 'no gas price' => [['effectiveGasPrice' => null]];
     }
 

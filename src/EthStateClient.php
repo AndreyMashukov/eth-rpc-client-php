@@ -58,8 +58,9 @@ final readonly class EthStateClient implements EthStateClientInterface
     private function fee(array $receipt): string
     {
         $fee = gmp_mul($this->quantity('gasUsed', $receipt['gasUsed'] ?? null), $this->quantity('effectiveGasPrice', $receipt['effectiveGasPrice'] ?? null));
-        if (isset($receipt['blobGasUsed'])) {
-            $fee = gmp_add($fee, gmp_mul($this->quantity('blobGasUsed', $receipt['blobGasUsed']), $this->quantity('blobGasPrice', $receipt['blobGasPrice'] ?? null)));
+        $blobGas = $this->quantity('blobGasUsed', $receipt['blobGasUsed'] ?? '0x0');
+        if ('0' !== $blobGas) {
+            $fee = gmp_add($fee, gmp_mul($blobGas, $this->quantity('blobGasPrice', $receipt['blobGasPrice'] ?? null)));
         }
 
         return HexBig::fromHex(gmp_strval($fee, 16));
