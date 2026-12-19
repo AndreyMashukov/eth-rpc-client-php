@@ -18,6 +18,8 @@ An **Ethereum JSON-RPC client in pure PHP** for any EVM chain, built on any [PSR
 - **Transport-agnostic** — bring your own PSR-18 client + PSR-17 factories. Retry / key-rotation / load-balancing are middleware concerns, not baked in.
 - **Typed transaction surface** — `getTypedTransaction()` / `waitForTransaction()` return an `EthereumTxBundle` with EIP-658 `isStatusSuccess()` / `isStatusFail()` / `isStatusPending()` predicates, so call sites never compare raw `'0x1'` / `'0x0'` strings.
 - **EIP-1559 fee data** — `getFeeData()` mirrors ethers.js (`maxFeePerGas = 2 × baseFee + tip`); `getFeeHistory()` carries the gwei-median math.
+- **Call traces** — `EthTraceClient::traceTransaction()` reads `trace_transaction` as typed `CallTrace` objects, so ETH a contract pays inside a transaction is visible. It tells a node that cannot trace (`EthTraceUnavailableException`) from a broken or incomplete call tree (`EthTraceInvalidException`).
+- **Strict state reads** — `EthStateClient` reads a balance pinned to a block hash (EIP-1898) and a mined receipt; an unreadable answer throws, it never becomes a zero balance or a failed transaction.
 - **Node-quirk tolerant** — handles Erigon's bare `'0x'` empty returns and pre-London / missing-`baseFeePerGas` blocks without throwing.
 - **Bigint-safe numeric helpers** — `Numeric\HexInt` / `HexBig` / `Wei`.
 - **PSR-20 clock injection** — `waitForTransaction` deadlines are driven by an injected `Psr\Clock\ClockInterface`, so polling is fully testable.
@@ -63,6 +65,17 @@ foreach ($block?->transactions ?? [] as $tx) {
 
 $gas = $client->eth_estimateGas(['from' => '0xsender...', 'to' => '0xdAC17...', 'data' => '0xa9059cbb...']);
 $gasLimit = intdiv($gas * 120, 100);                        // the node returns no margin — add your own
+```
+
+```php
+$traces = (new EthTraceClient($http, $psr17, $psr17, 'https://your-tracing-node.example/rpc'))->traceTransaction('0xtxhash');
+foreach ($traces as $call) {
+    // $call->from, $call->to, $call->value (decimal wei), $call->path ([] is the root call), $call->failed
+}
+
+$state  = new EthStateClient($http, $psr17, $psr17, 'https://your-eth-node.example/rpc');
+$before = $state->balanceAtBlock('0xabc...', $parentBlockHash);
+$after  = $state->balanceAtBlock('0xabc...', $blockHash);
 ```
 
 Wire a retry / API-key pipeline by composing

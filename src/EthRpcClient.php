@@ -5,22 +5,22 @@ declare(strict_types=1);
 namespace Amashukov\EthRpc;
 
 use Amashukov\EthRpc\Numeric\HexInt;
-use JsonException;
-use Psr\Http\Client\ClientExceptionInterface;
 use Psr\Http\Client\ClientInterface;
 use Psr\Http\Message\RequestFactoryInterface;
 use Psr\Http\Message\StreamFactoryInterface;
 
-final class EthRpcClient implements EthRpcClientInterface
+final readonly class EthRpcClient implements EthRpcClientInterface
 {
-    private int $idCounter = 0;
+    private JsonRpcTransport $transport;
 
     public function __construct(
-        private readonly ClientInterface $http,
-        private readonly RequestFactoryInterface $requestFactory,
-        private readonly StreamFactoryInterface $streamFactory,
-        private readonly string $rpcUrl,
-    ) {}
+        ClientInterface $http,
+        RequestFactoryInterface $requestFactory,
+        StreamFactoryInterface $streamFactory,
+        string $rpcUrl,
+    ) {
+        $this->transport = new JsonRpcTransport($http, $requestFactory, $streamFactory, $rpcUrl);
+    }
 
     public function eth_blockNumber(): int
     {
@@ -150,58 +150,11 @@ final class EthRpcClient implements EthRpcClientInterface
      */
     private function call(string $method, array $params): mixed
     {
-        $id      = ++$this->idCounter;
-        $payload = [
-            'jsonrpc' => '2.0',
-            'method'  => $method,
-            'params'  => $params,
-            'id'      => $id,
-        ];
-
         try {
-            $body = json_encode($payload, \JSON_THROW_ON_ERROR);
-        } catch (JsonException $exception) {
-            throw new EthRpcException(sprintf('Failed to encode request for %s', $method), 0, $exception);
+            return $this->transport->call($method, $params)->result;
+        } catch (JsonRpcCallException $exception) {
+            throw new EthRpcException($exception->getMessage(), $exception->rpcCode, $exception->getPrevious());
         }
-
-        $request = $this->requestFactory
-            ->createRequest('POST', $this->rpcUrl)
-            ->withHeader('Accept', 'application/json')
-            ->withHeader('Content-Type', 'application/json')
-            ->withBody($this->streamFactory->createStream($body));
-
-        try {
-            $response = $this->http->sendRequest($request);
-        } catch (ClientExceptionInterface $exception) {
-            throw new EthRpcException(sprintf('HTTP transport error calling %s: %s', $method, $exception->getMessage()), 0, $exception);
-        }
-
-        $rawBody = (string) $response->getBody();
-
-        try {
-            $json = json_decode($rawBody, true, 512, \JSON_THROW_ON_ERROR);
-        } catch (JsonException $exception) {
-            throw new EthRpcException(sprintf('Invalid JSON response from %s: HTTP %d, body[0..256]=%s', $method, $response->getStatusCode(), substr($rawBody, 0, 256)), 0, $exception);
-        }
-
-        if (!is_array($json)) {
-            throw new EthRpcException(sprintf('Invalid ETH RPC response from %s: not a JSON object', $method));
-        }
-
-        if (isset($json['error']) && is_array($json['error'])) {
-            $err     = $json['error'];
-            $codeRaw = $err['code'] ?? null;
-            $code    = is_numeric($codeRaw) ? (int) $codeRaw : 0;
-            $message = $this->scalarString($err['message'] ?? null, 'unknown error');
-
-            throw new EthRpcException(sprintf('ETH RPC error from %s: [%d] %s', $method, $code, $message), $code);
-        }
-
-        if (!\array_key_exists('result', $json)) {
-            throw new EthRpcException(sprintf('Invalid ETH RPC response from %s: missing "result" field', $method));
-        }
-
-        return $json['result'];
     }
 
     private function scalarString(mixed $value, string $default = ''): string
